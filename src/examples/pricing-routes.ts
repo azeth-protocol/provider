@@ -83,6 +83,26 @@ export function createPricingRoutes(
     });
   });
 
+  // Request validation BEFORE any payment step: an unknown coin id is answered with 404 and no payment
+  // requirement, so a buyer never pays for a request that can only fail. Registered first, so it runs ahead
+  // of the access-grant, pre-settled and x402 middlewares below.
+  app.use('/:coinId', async (c, next) => {
+    const coinId = c.req.param('coinId');
+    if (!isSupportedCoin(coinId)) {
+      return c.json(
+        {
+          error: {
+            code: 'NOT_FOUND',
+            message: `Unsupported coin "${coinId}". Nothing was charged.`,
+            supported: [...CATALOG_COINS],
+          },
+        },
+        404,
+      );
+    }
+    return next();
+  });
+
   if (!httpServer) {
     app.get('/:coinId', (c) => {
       return c.json(

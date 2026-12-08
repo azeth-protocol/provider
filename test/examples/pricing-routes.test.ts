@@ -338,4 +338,65 @@ describe('Pricing Routes', () => {
       expect(body.data).toHaveProperty('source');
     });
   });
+
+  // ── Validation before payment (an unknown coin never gets a payment requirement) ──
+
+  describe('validation before payment', () => {
+    const savedPayTo = process.env['X402_PAY_TO'];
+    afterEach(() => {
+      if (savedPayTo === undefined) delete process.env['X402_PAY_TO'];
+      else process.env['X402_PAY_TO'] = savedPayTo;
+    });
+
+    const payingServer = () => {
+      const processHTTPRequest = vi.fn(async () => ({
+        type: 'payment-error',
+        response: { status: 402, headers: {}, body: { error: 'payment required' }, isHtml: false },
+      }));
+      const server = {
+        routes: {},
+        server: { hasExtension: () => true },
+        initialize: async () => undefined,
+        requiresPayment: () => true,
+        processHTTPRequest,
+      } as unknown as x402HTTPResourceServer;
+      return { server, processHTTPRequest };
+    };
+
+    it('unknown coin → 404 without a 402 and without consulting the payment layer', async () => {
+      process.env['X402_PAY_TO'] = '0x2222222222222222222222222222222222222222';
+      const { server, processHTTPRequest } = payingServer();
+      const app = new Hono<ProviderEnv>();
+      app.route('/api/v1/pricing', createPricingRoutes(server));
+
+      const res = await app.request('/api/v1/pricing/not-a-coin', { headers: { 'X-Payment-Tx': `0x${'ab'.repeat(32)}` } });
+
+      expect(res.status).toBe(404);
+      const body = await res.json() as { error: { code: string; message: string; supported: string[] } };
+      expect(body.error.code).toBe('NOT_FOUND');
+      expect(body.error.message).toContain('not-a-coin');
+      expect(body.error.supported).toContain('bitcoin');
+      expect(processHTTPRequest).not.toHaveBeenCalled();
+      expect(mockGetTransactionReceipt).not.toHaveBeenCalled();
+    });
+
+    it('supported coin still gets the payment requirement (402)', async () => {
+      process.env['X402_PAY_TO'] = '0x2222222222222222222222222222222222222222';
+      const { server, processHTTPRequest } = payingServer();
+      const app = new Hono<ProviderEnv>();
+      app.route('/api/v1/pricing', createPricingRoutes(server));
+
+      const res = await app.request('/api/v1/pricing/bitcoin');
+
+      expect(res.status).toBe(402);
+      expect(processHTTPRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it('unknown coin → 404 also when no payment service is configured', async () => {
+      const app = new Hono<ProviderEnv>();
+      app.route('/api/v1/pricing', createPricingRoutes(null));
+      const res = await app.request('/api/v1/pricing/not-a-coin');
+      expect(res.status).toBe(404);
+    });
+  });
 });

@@ -4,14 +4,14 @@ x402 middleware for sellers, built on the `@x402/*` packages and Hono. It gates 
 
 Azeth gives an AI agent an account whose spending limits are enforced by the contract, and tells it which sellers to trust using only evidence anyone can check, never a score that can be bought. This package is the seller's side.
 
-Version 0.3.0 is a breaking release for the v2.0 contracts and runs on testnets only. Read [Status of version 0.3.0](#status-of-version-030) and [The guarantee and its riders](#the-guarantee-and-its-riders).
+Version 0.3 is a breaking release for the v2.0 contracts and runs on testnets only. Read [Status of version 0.3.1](#status-of-version-031) and [The guarantee and its riders](#the-guarantee-and-its-riders).
 
 ## Installation
 
 ```bash
-npm install @azeth/provider@0.3.0 hono
+npm install @azeth/provider@0.3.1 hono
 # or
-pnpm add @azeth/provider@0.3.0 hono
+pnpm add @azeth/provider@0.3.1 hono
 ```
 
 ## Quick Start
@@ -107,6 +107,9 @@ This package writes no ratings. Buyers rate a seller explicitly from their own a
 
 ### Middleware
 
+Validate a request before the payment middleware runs: the example pricing routes (`@azeth/provider/examples`) answer an unknown coin id with 404 and no payment requirement, so a buyer never pays for a request that can only fail. Do the same in your own routes: register the validation middleware before the x402 middleware.
+
+
 | Export | Description |
 |---|---|
 | `preSettledPaymentMiddleware(config)` | Accept on-chain payment proofs (`X-Payment-Tx`) and mark 402 responses |
@@ -124,14 +127,13 @@ This package writes no ratings. Buyers rate a seller explicitly from their own a
 
 Use a separate key for settlement. It should not be the key that owns your Azeth account.
 
-## Status of version 0.3.0
+## Status of version 0.3.1
 
-- **Breaking release.** Version 0.3.0 is built for the v2.0 contract generation, deployed on 2026-12-05, and uses only that deployment. The previous generation (v1.3) stays on Base Sepolia and Ethereum Sepolia and is no longer used by the tools. Its spending caps can be bypassed; nobody should fund a v1.3 account.
+- **Breaking release since 0.3.0.** The 0.3 line is built for the v2.0 contract generation, deployed on 2026-12-05, and uses only that deployment. The previous generation (v1.3) stays on Base Sepolia and Ethereum Sepolia and is no longer used by the tools. Its spending caps can be bypassed; nobody should fund a v1.3 account.
 - **Testnets only.** v2.0 is deployed on Base Sepolia (chain id 84532), Ethereum Sepolia (11155111) and Arc testnet (5042002), at identical addresses. No mainnet deployment exists. The chain names `base` and `ethereum` are accepted by the code but have no contract addresses.
 - **Internally reviewed; no external audit.**
-- **The contract source is not public yet. It is published after an external audit.** What anyone can check today: the addresses, the bytecode, every transaction and event, and the behaviour (a payment above the cap fails on the chain).
-- **Run live.** "Run live on Base Sepolia: account creation, a payment to an ordinary x402 seller through its hosted payment service, transfers through a hosted bundler, a rating and its withdrawal." On Arc testnet and Ethereum Sepolia: account creation and a transfer through a hosted bundler. These were test runs with test funds on 2026-12-05.
-- **Not verified.** Anything on a mainnet; Circle's hosted payment service; slot settlement on Arc testnet and on Ethereum Sepolia; the scoring rule and the indexer on live data; the hosted Azeth server and gasless account creation. Not run live, shown on a local fork only: a transfer above the cap forced past the pre-flight check (the on-chain refusal), the guardian's co-signature and veto, slot release after expiry, an emergency withdrawal.
+- **The contract source is not public yet. It is published after an external audit.** What anyone can check today: the addresses, the bytecode, every transaction and event, and the behaviour (the deployed contract refuses a payment above the cap).
+- **Run on public testnets.** Account creation (also without gas through the hosted relay), payments to ordinary x402 sellers and to toolkit sellers, transfers through a hosted bundler, limits refused and co-signed, limit changes with the guardian's veto, payment agreements, ratings with seller responses, guardian evacuation, messaging. Test runs with test funds, December 2026.
 - **Administration.** Protocol administration (registering price feeds, the optional protocol fee and its recipient) is held by a single key, without a multisig or a delay. It cannot transfer funds out of accounts. It can switch on a protocol fee of up to 5 %, which is then added on top of payments made through the payment module (including ones already signed) and goes to a recipient it chooses; register, replace or remove price feeds and set price bands and the allowed price age (a wrong setting would make limits too loose or too tight for the affected token, or stop payments in it); and allow a token for all accounts at once, past each account's own token list (the dollar limits still apply). The protocol fee is 0 today.
 - Azeth never holds an account's keys or funds. There is no Azeth token.
 
@@ -166,7 +168,7 @@ The sentence is valid only together with all of these riders:
 2. The owner key can propose to loosen the limits; that takes 24 hours and the guardian must veto it within that time. If nobody vetoes, the loosening takes effect.
 3. Reserved payment slots count against the daily limit from the moment they are reserved. After a batch expires, the room of its unused slots can be released; a used slot keeps counting at its full maximum, even if less was paid. Without a release, the whole batch counts until 24 hours after its expiry.
 4. A thief can spend slots that are already reserved. With batches bound to a seller (the tools' default) only to that seller; those amounts were counted when reserved.
-5. The account pays sellers that use x402's standard "exact" scheme with signed transfer authorisations, and the seller's payment service must accept contract-wallet signatures longer than 65 bytes (the x402 reference code does; the hosted payment service behind the public x402 demo seller on Base Sepolia did, in a live payment on 2026-12-05; Circle's hosted service is not tested). It cannot pay through x402's metered ("upto"), refundable ("auth-capture") or channel ("batch-settlement") schemes.
+5. The account pays sellers that use x402's standard "exact" scheme with signed transfer authorisations, and the seller's payment service must accept contract-wallet signatures longer than 65 bytes (the x402 reference code does, and so does the hosted payment service behind the public x402 demo seller, in live payments on Base Sepolia). It cannot pay through x402's metered ("upto"), refundable ("auth-capture") or channel ("batch-settlement") schemes.
 6. An operation that exceeds a limit is still included on-chain, fails, and pays its fee from the fee budget. The fee budget is fixed in native currency when the limits are set, so its dollar value moves with the native price until the limits are next changed. It is zero until a fresh native price exists (anyone can then set it once), and a tightening never raises it, so after a tightening it can stay at a tenth of the earlier, higher limit or lower.
 7. An approval given to a spender the guardian has whitelisted counts when it is granted, not when it is used, so an older approval can be drawn on top of a full daily limit.
 8. These accounts cannot use protocols that rely on a wallet signature (Permit2, order-book signatures, permit-based paymasters). Module set and signer are fixed for the life of an account (no key rotation).
