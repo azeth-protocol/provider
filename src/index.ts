@@ -9,6 +9,7 @@ export {
   paymentMiddlewareFromHTTPServer,
 } from './stack.js';
 export type {
+  X402ChainName,
   X402StackConfig,
   X402Stack,
   RoutesConfig,

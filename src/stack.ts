@@ -27,8 +27,11 @@ import {
 import { AzethSIWxStorage, type AzethSIWxStorageConfig } from './storage.js';
 import { createPaymentAgreementExtension, type AgreementTerms } from './extensions/payment-agreement.js';
 
-/** CAIP-2 network identifiers for supported chains */
-export const CAIP2_NETWORKS: Record<SupportedChainName, `eip155:${string}`> = {
+/** Chains with x402 support. Arc testnet is a supported chain but x402 is not wired for it yet. */
+export type X402ChainName = Exclude<SupportedChainName, 'arcTestnet'>;
+
+/** CAIP-2 network identifiers for x402-enabled chains */
+export const CAIP2_NETWORKS: Record<X402ChainName, `eip155:${string}`> = {
   base: 'eip155:8453',
   baseSepolia: 'eip155:84532',
   ethereumSepolia: 'eip155:11155111',
@@ -128,7 +131,10 @@ export function createX402Stack(
     // x402 V2 replaced the blanket `deployERC4337WithEIP6492: true` (deploy any factory)
     // with an explicit allowlist; an empty list denies all factory deployment. Azeth-only
     // means only undeployed Azeth smart accounts can be deployed-on-settle — strictly safer
-    // than V1, and correct for Azeth's own counterfactual accounts (the primary payer here).
+    // than V1. Note: an Azeth account of the current generation confirms (ERC-1271) only a
+    // TransferWithAuthorization of a RESERVED PAYMENT SLOT (257-byte signature, counted against
+    // its limits when reserved); any other authorisation with `from` = an Azeth account fails
+    // verification by design. Plain-key payers are unaffected.
     // Broaden to a curated multi-factory list only when a non-Azeth payer needs it.
     eip6492AllowedFactories: AZETH_CONTRACTS[config.chainName].factory
       ? [AZETH_CONTRACTS[config.chainName].factory]
@@ -197,8 +203,8 @@ export function createX402Stack(
  *     first smart account (derived from `AZETH_PRIVATE_KEY`)
  *
  *  The auto-resolution ensures that providers using Azeth smart accounts
- *  get reputation support by default — consumers can submit on-chain
- *  opinions about your service. Using a plain EOA as payTo means
+ *  can be rated — customers rate a seller explicitly from their own account
+ *  (the package writes no ratings). Using a plain EOA as payTo means
  *  consumers cannot rate your service.
  *
  *  **Facilitator key resolution (gas settlement):**
@@ -207,7 +213,7 @@ export function createX402Stack(
  *  @param routes - Route configurations for protected endpoints
  *  @param overrides - Optional overrides for env-based defaults
  *  @param overrides.payTo - Payment recipient address (overrides X402_PAY_TO and auto-resolution).
- *                           Should be your Azeth smart account for reputation support.
+ *                           Should be your Azeth smart account so that customers can rate the service.
  */
 export async function createX402StackFromEnv(
   routes: RoutesConfig,
@@ -221,7 +227,7 @@ export async function createX402StackFromEnv(
     return null;
   }
 
-  const chainName = (process.env['AZETH_CHAIN'] ?? 'baseSepolia') as SupportedChainName;
+  const chainName = (process.env['AZETH_CHAIN'] ?? 'baseSepolia') as X402ChainName;
   const chain = resolveViemChain(chainName);
   const network = CAIP2_NETWORKS[chainName];
   const rpcUrl = process.env[RPC_ENV_KEYS[chainName]] ?? SUPPORTED_CHAINS[chainName].rpcDefault;

@@ -1,6 +1,6 @@
 import type { Context, Env, Next } from 'hono';
 import { createPublicClient, http, parseAbiItem, type PublicClient, type Chain, type Transport } from 'viem';
-import { resolveViemChain, type SupportedChainName } from '@azeth/common';
+import { PRE_SETTLED_EXTENSION_KEY, resolveViemChain, type SupportedChainName } from '@azeth/common';
 
 /** Minimal Hono env for pre-settled payment middleware.
  *  Consumer apps can extend this with their own variables. */
@@ -28,6 +28,10 @@ const MAX_USED_TX_HASHES = 50_000;
  *  and calls next() — downstream x402 middleware should be skipped.
  *
  *  When invalid: falls through to let x402 middleware handle normally.
+ *
+ *  Every 402 that comes back through this middleware is marked with the
+ *  `azeth-pre-settled` x402 extension, so SDK buyers paying from a smart account know
+ *  this route accepts the X-Payment-Tx proof (they refuse to pay sellers without it).
  */
 export function preSettledPaymentMiddleware(config: {
   payTo: `0x${string}`;
@@ -48,7 +52,7 @@ export function preSettledPaymentMiddleware(config: {
     transport: http(config.rpcUrl),
   });
 
-  return async (c: Context<ProviderEnv>, next: Next) => {
+  const verify = async (c: Context<ProviderEnv>, next: Next) => {
     const txHashHeader = c.req.header('X-Payment-Tx');
     if (!txHashHeader || !/^0x[0-9a-fA-F]{64}$/.test(txHashHeader)) {
       return next();
@@ -121,4 +125,25 @@ export function preSettledPaymentMiddleware(config: {
 
     return next();
   };
+
+  return async (c: Context<ProviderEnv>, next: Next) => {
+    await verify(c, next);
+    advertisePreSettled(c);
+  };
 }
+
+/** Add the `azeth-pre-settled` marker to a downstream 402's PAYMENT-REQUIRED header
+ *  (x402 v2: base64 JSON). Any other response, or an unparsable header, is left untouched. */
+function advertisePreSettled(c: Context<ProviderEnv>): void {
+  const header = c.res.status === 402 ? c.res.headers.get('PAYMENT-REQUIRED') : null;
+  if (!header) return;
+  try {
+    const required = JSON.parse(Buffer.from(header, 'base64').toString('utf8')) as { extensions?: Record<string, unknown> };
+    required.extensions = { ...required.extensions, [PRE_SETTLED_EXTENSION_KEY]: { version: 1 } };
+    // Mutate in place: Hono's c.res setter would copy the old header back over a new Response.
+    c.res.headers.set('PAYMENT-REQUIRED', Buffer.from(JSON.stringify(required), 'utf8').toString('base64'));
+  } catch {
+    // Not an x402 v2 header we can read — leave the 402 as it is.
+  }
+}
+
