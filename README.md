@@ -80,7 +80,9 @@ Mount `preSettledPaymentMiddleware` in front of the x402 middleware on every pai
 - **SIWx sessions.** `AzethSIWxStorage` grants access to wallets that have paid or hold an active agreement. Agreement checks are cached for 60 seconds, so a cancelled agreement can grant access for up to 60 seconds.
 - **Access-grant header** (`accessGrantHeaderMiddleware`): tells the buyer whether access came from a session or an agreement.
 
-Supported chains in this version: Base Sepolia and Ethereum Sepolia. The stack does not support Arc testnet.
+Supported chains: Base Sepolia, Ethereum Sepolia and Arc testnet. On Arc testnet a dollar price is charged in the chain's USDC (`0x3600000000000000000000000000000000000000`).
+
+**Circle's Facilitator Service as the payment service.** `CircleFacilitatorClient` lets Circle's hosted x402 service verify and settle the payments (USDC on Arc, Base and Polygon PoS; the seller pays no gas). Pass it as `facilitatorClient` to `createX402Stack`, or set `X402_FACILITATOR=circle` for `createX402StackFromEnv`. With `CIRCLE_API_KEY` that key authenticates; without it Circle's keyless trial is used: every request carries a seller proof signed by the key that controls `payTo`, so `payTo` must be that key's own address. Payment sessions (SIWx) are recorded only by the self-hosted payment service. `src/examples/arc-seller.ts` is a runnable test seller for Arc testnet.
 
 This package writes no ratings. Buyers rate a seller explicitly from their own account. A rating refers to an agent in the ERC-8004 identity registry, so register the account that receives your payments (an Azeth account can be registered when it is created).
 

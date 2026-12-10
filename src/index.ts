@@ -16,6 +16,15 @@ export type {
   x402HTTPResourceServer,
 } from './stack.js';
 
+// Circle's hosted payment service (Facilitator Service) as the payment service of a stack
+export {
+  CircleFacilitatorClient,
+  signCircleSellerProof,
+  CIRCLE_FACILITATOR_URL,
+  CIRCLE_SELLER_PROOF_HEADER,
+} from './circle-facilitator.js';
+export type { CircleFacilitatorConfig, CircleFacilitatorExchange } from './circle-facilitator.js';
+
 // Agreement-aware SIWx storage
 export { AzethSIWxStorage } from './storage.js';
 export type { AzethSIWxStorageConfig, GrantKind } from './storage.js';

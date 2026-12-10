@@ -16,7 +16,7 @@ import { x402Facilitator } from '@x402/core/facilitator';
 import { x402ResourceServer, x402HTTPResourceServer, type FacilitatorClient, type RoutesConfig } from '@x402/core/server';
 import type { PaymentPayload, PaymentRequirements, VerifyResponse, SettleResponse, SupportedResponse } from '@x402/core/types';
 import { registerExactEvmScheme as registerFacilitatorEvm } from '@x402/evm/exact/facilitator';
-import { registerExactEvmScheme as registerServerEvm } from '@x402/evm/exact/server';
+import { ExactEvmScheme } from '@x402/evm/exact/server';
 import { toFacilitatorEvmSigner } from '@x402/evm';
 import {
   createSIWxResourceServerExtension,
@@ -26,9 +26,10 @@ import {
 } from '@x402/extensions/sign-in-with-x';
 import { AzethSIWxStorage, type AzethSIWxStorageConfig } from './storage.js';
 import { createPaymentAgreementExtension, type AgreementTerms } from './extensions/payment-agreement.js';
+import { CircleFacilitatorClient } from './circle-facilitator.js';
 
-/** Chains with x402 support. Arc testnet is a supported chain but x402 is not wired for it yet. */
-export type X402ChainName = Exclude<SupportedChainName, 'arcTestnet'>;
+/** Chains with x402 support. */
+export type X402ChainName = SupportedChainName;
 
 /** CAIP-2 network identifiers for x402-enabled chains */
 export const CAIP2_NETWORKS: Record<X402ChainName, `eip155:${string}`> = {
@@ -36,7 +37,22 @@ export const CAIP2_NETWORKS: Record<X402ChainName, `eip155:${string}`> = {
   baseSepolia: 'eip155:84532',
   ethereumSepolia: 'eip155:11155111',
   ethereum: 'eip155:1',
+  arcTestnet: 'eip155:5042002',
 };
+
+/** Dollar prices ("$0.01") on Arc testnet: the x402 library has no default USDC for that network, so the
+ *  conversion to the chain's USDC (6 decimals, EIP-712 domain "USDC" / "2") is supplied here. */
+async function arcTestnetMoneyParser(
+  amount: number,
+  network: string,
+): Promise<{ amount: string; asset: string; extra: Record<string, string> } | null> {
+  if (network !== CAIP2_NETWORKS.arcTestnet) return null;
+  return {
+    amount: BigInt(Math.round(amount * 1_000_000)).toString(),
+    asset: TOKENS.arcTestnet.USDC,
+    extra: { name: 'USDC', version: '2' },
+  };
+}
 
 /** Configuration for the x402 stack */
 export interface X402StackConfig {
@@ -52,6 +68,10 @@ export interface X402StackConfig {
   publicClient: PublicClient<Transport, Chain>;
   /** Agreement terms (null = agreements disabled) */
   agreementTerms?: AgreementTerms | null;
+  /** An external payment service to verify and settle with, in place of the self-hosted one (for
+   *  example a `CircleFacilitatorClient`). Payment sessions (SIWx) are recorded only by the
+   *  self-hosted service. */
+  facilitatorClient?: FacilitatorClient;
 }
 
 /** The complete x402 V2 stack returned by createX402Stack */
@@ -141,12 +161,12 @@ export function createX402Stack(
       : [],
   });
 
-  // 3. Local facilitator client (no HTTP round-trips)
-  const facilitatorClient = new LocalFacilitatorClient(facilitator);
+  // 3. Local facilitator client (no HTTP round-trips), unless an external payment service is given
+  const facilitatorClient = config.facilitatorClient ?? new LocalFacilitatorClient(facilitator);
 
-  // 4. Resource server with EVM scheme
+  // 4. Resource server with EVM scheme (all eip155 networks; dollar prices on Arc testnet resolved here)
   const server = new x402ResourceServer(facilitatorClient);
-  registerServerEvm(server);
+  server.register('eip155:*', new ExactEvmScheme().registerMoneyParser(arcTestnetMoneyParser));
 
   // 5. Agreement-aware SIWx storage — built before the SIWx extension, which (in V2)
   //    is a factory that takes the storage instance.
@@ -210,6 +230,11 @@ export function createX402Stack(
  *  **Facilitator key resolution (gas settlement):**
  *  `X402_FACILITATOR_KEY` → `AZETH_PRIVATE_KEY` → `DEPLOYER_PRIVATE_KEY`
  *
+ *  **Circle's Facilitator Service:** with `X402_FACILITATOR=circle`, payments are verified and settled
+ *  by Circle's hosted service (USDC on Arc, Base and Polygon PoS) and the key above pays no gas. With
+ *  `CIRCLE_API_KEY` set, that key authenticates; without it the keyless trial is used, where the key
+ *  above signs a seller proof and must control `payTo` (so `payTo` defaults to that key's address).
+ *
  *  @param routes - Route configurations for protected endpoints
  *  @param overrides - Optional overrides for env-based defaults
  *  @param overrides.payTo - Payment recipient address (overrides X402_PAY_TO and auto-resolution).
@@ -250,8 +275,19 @@ export async function createX402StackFromEnv(
     transport: http(rpcUrl),
   }) as PublicClient<Transport, Chain>;
 
-  // Resolve payTo: overrides → env → auto-resolve from smart account
+  // Circle's hosted payment service, when asked for. Keyless: the proof key must control payTo.
+  const useCircle = process.env['X402_FACILITATOR']?.toLowerCase() === 'circle';
+  const circleApiKey = process.env['CIRCLE_API_KEY'];
+
+  // Resolve payTo: overrides → env → (Circle keyless: the key's own address) → auto-resolve from smart account
   let payTo = overrides?.payTo ?? process.env['X402_PAY_TO'];
+  if (useCircle && !circleApiKey) {
+    payTo ??= account.address;
+    if (payTo.toLowerCase() !== account.address.toLowerCase()) {
+      console.error('[AzethProvider] Circle keyless trial: payTo must be the address of the seller key. Set CIRCLE_API_KEY to use another payTo.');
+      return null;
+    }
+  }
 
   if (!payTo) {
     // Auto-resolve from owner's first smart account on-chain
@@ -318,6 +354,9 @@ export async function createX402StackFromEnv(
       walletClient,
       publicClient,
       agreementTerms,
+      ...(useCircle
+        ? { facilitatorClient: new CircleFacilitatorClient({ apiKey: circleApiKey, sellerAccount: account }) }
+        : {}),
     },
     routes,
   );

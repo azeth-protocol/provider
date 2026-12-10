@@ -46,6 +46,7 @@ describe('x402 service', () => {
         baseSepolia: 'eip155:84532',
         ethereumSepolia: 'eip155:11155111',
         ethereum: 'eip155:1',
+        arcTestnet: 'eip155:5042002',
       });
     });
 
